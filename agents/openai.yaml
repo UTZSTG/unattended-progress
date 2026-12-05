@@ -1,0 +1,7 @@
+interface:
+  display_name: "无人值守推进"
+  short_description: "在明确授权范围内持续推进项目、处理报错并记录工作进度"
+  default_prompt: "$unattended-progress 启动无人值守，并建立本对话的持续目标，按当前任务书推进；我第一次回复时汇报离开期间的工作。"
+
+policy:
+  allow_implicit_invocation: false
