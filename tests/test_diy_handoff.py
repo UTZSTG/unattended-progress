@@ -55,5 +55,37 @@ class Handoff(unittest.TestCase):
         self.assertEqual(decide(task='证据冲突', text='已核对'), '只核对证据')
 
 
+AUTO = (ROOT / 'references/auto.md').read_text(encoding='utf8')
+
+
+def route(pref='自动', manual='无', signal='shared', task='未提交'):
+    rows = [line.strip('|').split('|') for line in AUTO.splitlines() if line.startswith('| ')][1:]
+    for *rules, action in rows:
+        if all(x.strip() == '*' or v in x.strip().split('/')
+               for x, v in zip(rules, (task, pref, manual, signal))):
+            return action.strip()
+    raise ValueError('Missing Auto route')
+
+
+class Auto(unittest.TestCase):
+    def test_paste_without_desktop(self):
+        for mode in ('后台', '自动'):
+            for signal in ('unknown', 'shared', 'busy'):
+                self.assertEqual(route(mode, '用户要求', signal), '一次人工交接')
+                self.assertEqual(route(mode, '适合', signal), '一次人工交接')
+
+    def test_no_replay(self):
+        for pref in ('后台', '自动', '独占'):
+            self.assertEqual(route(pref, '用户要求', task='待核'), '只核验原尝试')
+        self.assertEqual(route('锁定', '用户要求'), '保持后台')
+
+    def test_no_escalation(self):
+        self.assertEqual(route(), '单步共享')
+        self.assertEqual(route('独占', signal='exclusive'), '单步独占')
+        for signal in ('unknown', 'exclusive', 'busy', 'expired'):
+            self.assertEqual(route(signal=signal), '保持后台')
+        self.assertEqual(route('后台'), '保持后台')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
