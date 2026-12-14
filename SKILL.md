@@ -1,6 +1,8 @@
 ---
 name: unattended-progress
 description: 用户明确调用后，在当前 Codex 对话内无人值守推进已授权项目。必须使用 PlanRelay 2.x，可按用户指定参考项目工作流。自行使用终端、监控并默认自行续跑，持续更新任务书和进度、排查失败；用户首次回复时汇报自启动以来的成果、修改与未决事项。
+metadata:
+  version: "1.0.0"
 ---
 
 # 无人值守推进
