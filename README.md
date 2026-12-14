@@ -4,7 +4,7 @@
 
 ## 安装
 
-1. 按 [planning-with-files 的说明](https://github.com/OthmanAdi/planning-with-files)安装这个必需依赖。
+1. 按 [PlanRelay](https://github.com/UTZSTG/PlanRelay) 的说明安装 2.x 版本（Python 3.10+，必需），无需安装其他规划技能。
 2. 将本仓库克隆到 Codex 的用户技能目录。使用默认目录时，macOS、Linux 或 Git Bash 可运行：
 
    ```bash
@@ -43,7 +43,7 @@ $unattended-progress 启动。按当前项目计划推进：运行已有的验�
 
 ## 运行时会做什么
 
-- **绑定计划。** 使用 `planning-with-files` 读取和维护 `task_plan.md`、`progress.md` 与 `findings.md`。若必需依赖无法加载，会给出安装地址并询问是否安装或修复，确认可用后才启动或恢复。
+- **绑定计划。** 通过 PlanRelay 2.x 独立引擎 读取和维护 `task_plan.md`、`progress.md` 与 `findings.md`。若必需依赖无法加载，会给出安装地址并询问是否安装或修复，确认可用后才启动或恢复。
 - **自行接续。** 显式启动后，按同一计划推进仍获授权的后续事项。每项验收后重新核对计划，有可做的下一项就直接开始。需要等待时，先核实宿主能否自动接续；无法确认时，会记录恢复点并如实说明。恢复后核对进程和回执，避免重复提交。
 - **核对结果。** 优先从日志、退出码或回执确认状态。仅在需要时通过获准的桌面工具操作窗口。Windows 截图需要回退时，可选用 [snipaste-screenshot-fallback](https://github.com/UTZSTG/snipaste-screenshot-fallback)；若未安装，会建议安装，并继续能独立开展的工作。
 - **首次回复时汇报。** 收到你启动后的第一条人工消息时，说明运行期间完成了什么、改了哪些文件、遇到什么问题，以及哪些工作仍在进行。
@@ -74,6 +74,12 @@ $unattended-progress 启动。接着当前计划核对已提交的导出任务�
 
 想自己核查时，在当前计划目录查看 `task_plan.md` 中的下一步、`progress.md` 中的操作和回执记录，以及 `findings.md` 中的发现。**外部任务运行中**与**Codex 已安排自动复查**是两件事；后者取决于宿主是否支持并允许续跑。
 
+## PlanRelay 2.x 交接
+
+已有明确且可写的 PlanRelay 计划时，只需调用 `$unattended-progress`。新任务可先用 `$plan-relay` 创建计划。旧三文件计划只读；核对未决作业后，经用户确认再将剩余阶段整理为新计划。不要直接改写 Markdown 视图或删除状态文件。
+
+可能提交前先保存尝试号，断线后查原作业，独立核实后再验收。恢复时若运行、版本或计划不匹配则停写，不自动降级。详见[计划交接与验收](references/planning-handoff.md)。
+
 ## 可选：Windows 桌面协作
 
 读取项目日志、检查文件或执行已获准的项目命令不需要 DIYComputer Use。只有确需操作 Windows 界面、且宿主已提供并允许使用该插件时，才使用桌面交接流程。插件负责定位窗口、执行单步操作并报告界面变化；本技能负责计划、回执和验收。按键已送达不等于任务已执行。
@@ -89,8 +95,9 @@ $unattended-progress 启动。接着当前计划核对已提交的导出任务�
 python -B -X utf8 tests/test_authorization.py
 python -B -X utf8 tests/test_diy_handoff.py
 python -B -X utf8 tests/test_continuation.py
+python -B -X utf8 tests/test_planning_handoff.py
 ```
 
-三组测试读取规则表，检查授权、桌面交接和续跑决策。三条命令应分别输出 `OK`。测试不会控制真实桌面，也不能验证宿主权限或后台续跑是否可用。
+四组测试读取规则表，检查授权、桌面交接、续跑和计划恢复决策。四条命令应分别输出 `OK`。测试不会控制真实桌面，也不能验证宿主权限或后台续跑是否可用。
 
 完整规则见 [SKILL.md](SKILL.md)。
