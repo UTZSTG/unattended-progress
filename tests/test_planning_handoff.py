@@ -39,6 +39,24 @@ class PlanningHandoff(unittest.TestCase):
         self.assertEqual(decide('manual'), 'waiting_user')
         self.assertEqual(decide('blocked'), 'blocked')
 
+    def test_authorization_precedes_manual_and_exclusive(self):
+        from test_authorization import check
+        from test_diy_handoff import route
+        for rule, expected in [('即时确认', '等待本次确认'), ('接管', '停止该操作并交还用户'),
+                               ('禁止', '不执行，不绕过')]:
+            for manual in ('用户要求', '无'):
+                gate = check(rule, '初始匹配')
+                action = route('独占', manual, 'exclusive') if gate == '进入执行前核验' else gate
+                self.assertEqual(action, expected)
+
+    def test_desktop_wait_and_pending_are_separate(self):
+        self.assertEqual(decide('desktop_wait'), '仅记录桌面等待条件')
+        self.assertEqual(decide('desktop_wait', run='paused'), '保存现场等待恢复')
+        self.assertEqual(decide('desktop_wait', run='stopped'), '停止并核对收尾')
+        self.assertEqual(decide('desktop_wait', binding='unknown'), '只读核对归属')
+        self.assertEqual([decide(fact) for fact in ('manual', 'uncertain', 'observed', 'running')],
+                         ['waiting_user', 'submission_pending', '只核对实际效果', 'waiting_external'])
+
     def test_identity_or_replay(self):
         for event in ('stale', 'wrong_job', 'wrong_input', 'wrong_step', 'missing_id'):
             self.assertEqual(decide('accepted', event), '只读核对归属')

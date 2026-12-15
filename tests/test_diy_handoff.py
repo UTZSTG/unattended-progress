@@ -72,15 +72,49 @@ class Auto(unittest.TestCase):
         for mode in ('后台', '自动'):
             for signal in ('unknown', 'shared', 'busy'):
                 self.assertEqual(route(mode, '用户要求', signal), '一次人工交接')
+            for signal in ('shared', 'busy', '持续不可用', '未检测'):
                 self.assertEqual(route(mode, '适合', signal), '一次人工交接')
+
+    def test_unknown_is_not_a_handoff_request(self):
+        for mode in ('自动', '独占', '后台'):
+            for signal in ('unknown', 'expired', 'occupied'):
+                self.assertEqual(route(mode, '适合', signal), '保持后台')
+            self.assertEqual(route(mode, '无', '持续不可用'), '保持后台')
+            self.assertEqual(route(mode, '适合', '持续不可用', '待核'), '只核验原尝试')
 
     def test_no_replay(self):
         for pref in ('后台', '自动', '独占'):
             self.assertEqual(route(pref, '用户要求', task='待核'), '只核验原尝试')
         self.assertEqual(route('锁定', '用户要求'), '保持后台')
 
+    def test_yield_before_action(self):
+        for mode in ('自动', '独占', '后台'):
+            for signal in ('冲突', '用户介入', '连续性不明', '冷却中'):
+                self.assertEqual(route(mode, '无', signal), '保持后台')
+                self.assertEqual(route(mode, '用户要求', signal, '待核'), '只核验原尝试')
+
+    def test_lock_and_lease_are_independent(self):
+        for signal in ('shared', 'exclusive', 'busy', 'unknown', 'expired'):
+            self.assertEqual(route('锁定', '无', signal), '保持后台')
+        self.assertEqual(route('独占', '无', 'shared'), '保持后台')
+        self.assertEqual(route('独占', '无', 'exclusive', '待核'), '只核验原尝试')
+
+    def test_yield_overrides_paste_and_new_lease(self):
+        for signal in ('input_changed', 'foreground_changed', '许可失联', '写入失败', '回读不符', '旧冲突未核实'):
+            with self.subTest(signal=signal):
+                self.assertEqual(route('自动', '用户要求', signal), '保持后台')
+                self.assertEqual(route('独占', '用户要求', signal, '待核'), '只核验原尝试')
+        for restriction in ('锁定', '回读不符', '旧冲突未核实', '仅恢复值守'):
+            self.assertEqual(route(restriction, '无', 'exclusive'), '保持后台')
+
+    def test_first_unknown_then_independent_checkpoint(self):
+        self.assertEqual([route('自动', '适合', signal) for signal in ('unknown', '持续不可用')],
+                         ['保持后台', '一次人工交接'])
+        self.assertEqual(route('后台', '适合', '持续不可用', '待核'), '只核验原尝试')
+        self.assertEqual(route('自动', '用户要求', '未识别信号'), '保持后台')
+
     def test_no_escalation(self):
-        self.assertEqual(route(), '单步共享')
+        self.assertEqual(route(), '共享只读')
         self.assertEqual(route('独占', signal='exclusive'), '单步独占')
         for signal in ('unknown', 'exclusive', 'busy', 'expired'):
             self.assertEqual(route(signal=signal), '保持后台')

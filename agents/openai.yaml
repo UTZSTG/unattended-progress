@@ -1,7 +1,7 @@
 interface:
   display_name: "无人值守推进"
   short_description: "在明确授权范围内持续推进项目、处理报错并记录工作进度"
-  default_prompt: "$unattended-progress 按默认执行，创建或复用本对话的持续目标，按当前计划推进至验收；长等待时在本对话每30分钟复查，完成或停止后取消本次复查；我首次回复时汇报。"
+  default_prompt: "$unattended-progress 按默认执行，按阶段创建并自动接力本对话目标，不适合时创建或复用全程持续目标，按当前计划推进至验收；不安排定时复查；我首次回复时汇报。"
 
 policy:
   allow_implicit_invocation: false
