@@ -87,6 +87,9 @@ def goal_receipt(data, decision, args):
         return report('off', 'no_request', args.leaving)
     if decision['route'] == 'reconcile':
         return report('unverified', decision['reason'])
+    if (state == 'empty' and request == 'build' and handoff is None
+            and min(version(args.relay_version), version(data['engine'])) >= (2, 2, 0) and data['total'] > 1):
+        return report('off', 'propose_relay')
     if state != 'stage_active':
         return report('off', 'declined' if state == 'empty' and request == 'declined' else state)
     if request != 'relay':
@@ -104,7 +107,7 @@ def main():
         parser.add_argument(arg, required=True)
     parser.add_argument('--diy-version')
     parser.add_argument('--expected-step')
-    parser.add_argument('--goal-request', choices=('unknown', 'none', 'declined', 'full', 'relay'), default='unknown')
+    parser.add_argument('--goal-request', choices=('unknown', 'none', 'declined', 'build', 'full', 'relay'), default='unknown')
     parser.add_argument('--goal-state', default='unknown', choices=(
         'unknown', 'empty', 'unavailable', 'unconfirmed', 'occupied', 'paused', 'blocked', 'full_active', 'stage_active'))
     parser.add_argument('--leaving', action='store_true')

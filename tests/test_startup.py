@@ -34,6 +34,7 @@ class GoalReceipt(unittest.TestCase):
         doc = (ROOT / 'references/startup.md').read_text(encoding='utf8')
         examples = doc.split('| 实际消息 |')[1].split('\n\n')[0].splitlines()[2:]
         expected = {'全权交给你，我去睡觉，值守到明早十一点': ('none', True), '按默认执行': ('none', False),
+                    '按默认开始，自行建立目标按计划推进': ('build', False),
                     '值守并创建接力目标': ('relay', False), '全权值守，创建阶段目标并自动接力': ('relay', False),
                     '只创建全程目标，不接力': ('full', False), '我去睡觉，不要创建目标': ('declined', False)}
         for row in examples:
@@ -42,6 +43,16 @@ class GoalReceipt(unittest.TestCase):
             self.assertEqual((request, receipt['hint']), expected.pop(message))
             self.assertEqual(timer, '否')
         self.assertFalse(expected)
+
+    def test_unspecified_goal_mode_proposes_without_claiming_relay(self):
+        proposal = self.inspect('build', 'empty', total=6)
+        self.assertEqual((proposal['reason'], proposal['relay']), ('propose_relay', 'off'))
+        for state in ('full_active', 'stage_active', 'occupied', 'unknown', 'unconfirmed', 'paused'):
+            receipt = self.inspect('build', state)
+            self.assertNotEqual(receipt['reason'], 'propose_relay')
+            self.assertNotEqual(receipt['relay'], 'verified')
+        for patch in (dict(total=1), dict(engine='2.1.0'), dict(pending={'manual': True})):
+            self.assertNotEqual(self.inspect('build', 'empty', **patch)['reason'], 'propose_relay')
 
     def test_departure_including_manual_pending(self):
         for pending in (None, {'manual': True}):
