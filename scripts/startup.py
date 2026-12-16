@@ -71,18 +71,50 @@ def assess(data, binding, run, relay_version, diy_version=None, expected_step=No
     return result('auto_check', 'check_authorization_and_auto')
 
 
+def goal_receipt(data, decision, args):
+    """Report supplied host evidence separately from the business route. Never authorize creation."""
+    state, request = args.goal_state, args.goal_request
+
+    def report(relay, reason, hint=False):
+        return dict(goal=state, relay=relay, reason=reason, hint=hint)
+
+    if decision['route'] == 'stop':
+        return dict(goal='unknown', relay='unverified', reason=decision['reason'], hint=False)
+    handoff = data.get('handoff')
+    if state in ('unknown', 'unconfirmed'):
+        return report('unverified', state)
+    if state == 'empty' and request == 'none' and handoff is None:
+        return report('off', 'no_request', args.leaving)
+    if decision['route'] == 'reconcile':
+        return report('unverified', decision['reason'])
+    if state != 'stage_active':
+        return report('off', 'declined' if state == 'empty' and request == 'declined' else state)
+    if request != 'relay':
+        return report('off', 'no_relay_request')
+    if min(version(args.relay_version), version(data['engine'])) < (2, 2, 0) or data['total'] < 2:
+        return report('off', 'ineligible_plan')
+    if handoff is not None and handoff['status'] != 'active':
+        return report('off', 'fallback')
+    return report('verified', 'handoff_active' if handoff else 'first_active')
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for arg in ('--binding', '--run', '--relay-version'):
         parser.add_argument(arg, required=True)
     parser.add_argument('--diy-version')
     parser.add_argument('--expected-step')
+    parser.add_argument('--goal-request', choices=('unknown', 'none', 'declined', 'full', 'relay'), default='unknown')
+    parser.add_argument('--goal-state', default='unknown', choices=(
+        'unknown', 'empty', 'unavailable', 'unconfirmed', 'occupied', 'paused', 'blocked', 'full_active', 'stage_active'))
+    parser.add_argument('--leaving', action='store_true')
     args = parser.parse_args()
     try:
         data = json.load(sys.stdin.buffer)
     except (ValueError, RecursionError, OSError):
         data = None
     decision = assess(data, args.binding, args.run, args.relay_version, args.diy_version, args.expected_step)
+    decision['goal_receipt'] = goal_receipt(data, decision, args)
     print(json.dumps(decision))
     return int(decision['route'] == 'stop')
 

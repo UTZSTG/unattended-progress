@@ -20,6 +20,61 @@ def route(data=CHECK, package='2.3.2', diy='0.5.1'):
     return assess(data, 'project', 'run', package, diy)['route']
 
 
+class GoalReceipt(unittest.TestCase):
+    def inspect(self, request='unknown', state='unknown', leaving=False, **patch):
+        args = ['--goal-request', request, '--goal-state', state] + (['--leaving'] if leaving else [])
+        p = subprocess.run([sys.executable, '-I', '-B', str(ROOT / 'scripts/startup.py'),
+                            '--binding', 'project', '--run', 'run', '--relay-version', '2.4.0', *args],
+                           input=json.dumps(dict(CHECK, **patch)).encode(), capture_output=True, timeout=10)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)['goal_receipt']
+
+    def test_documented_startup_examples(self):
+        # Check the coordinator's classification examples, not natural-language understanding.
+        doc = (ROOT / 'references/startup.md').read_text(encoding='utf8')
+        examples = doc.split('| 实际消息 |')[1].split('\n\n')[0].splitlines()[2:]
+        expected = {'全权交给你，我去睡觉，值守到明早十一点': ('none', True), '按默认执行': ('none', False),
+                    '值守并创建接力目标': ('relay', False), '全权值守，创建阶段目标并自动接力': ('relay', False),
+                    '只创建全程目标，不接力': ('full', False), '我去睡觉，不要创建目标': ('declined', False)}
+        for row in examples:
+            message, request, leaving, timer = (item.strip() for item in row.strip('|').split('|'))
+            receipt = self.inspect(request, 'empty', leaving == '是')
+            self.assertEqual((request, receipt['hint']), expected.pop(message))
+            self.assertEqual(timer, '否')
+        self.assertFalse(expected)
+
+    def test_departure_including_manual_pending(self):
+        for pending in (None, {'manual': True}):
+            result = self.inspect('none', 'empty', True, pending=pending)
+            self.assertEqual(result, dict(goal='empty', relay='off', reason='no_request', hint=True))
+        self.assertFalse(self.inspect('declined', 'empty', True)['hint'])
+        self.assertFalse(self.inspect('none', 'empty')['hint'])
+        self.assertFalse(self.inspect('none', 'empty', True, handoff={'status': 'creating'})['hint'])
+
+    def test_unknown_and_failure_never_show_relay(self):
+        self.assertEqual(self.inspect()['relay'], 'unverified')
+        for state in ('unknown', 'unavailable', 'occupied', 'empty', 'paused', 'blocked', 'unconfirmed'):
+            result = self.inspect('relay', state, True)
+            self.assertNotEqual(result['relay'], 'verified')
+            self.assertFalse(result['hint'])
+            self.assertEqual(result['goal'], state)
+
+    def test_only_matching_stage_with_request_can_show_relay(self):
+        self.assertEqual(self.inspect('relay', 'stage_active')['relay'], 'verified')
+        self.assertEqual(self.inspect('full', 'stage_active')['relay'], 'off')
+        self.assertEqual(self.inspect('relay', 'full_active')['relay'], 'off')
+        for patch in (dict(total=1), dict(pending={'manual': True}), dict(engine='2.1.0')):
+            self.assertNotEqual(self.inspect('relay', 'stage_active', **patch)['relay'], 'verified')
+
+    def test_transition_needs_both_host_and_plan_readback(self):
+        for status in ('prepared', 'creating', 'fallback', 'active'):
+            record = dict(status=status, step='2', previous='old', evidence='ok')
+            for state in ('unknown', 'empty', 'stage_active'):
+                result = self.inspect('relay', state, step='2', handoff=record)
+                self.assertEqual(result['relay'] == 'verified', status == 'active' and state == 'stage_active')
+        self.assertNotEqual(self.inspect('relay', 'stage_active', handoff=record)['relay'], 'verified')
+
+
 class Startup(unittest.TestCase):
     def test_no_implicit_start(self):
         self.assertIn('allow_implicit_invocation: false', (ROOT / 'agents/openai.yaml').read_text(encoding='utf8'))
@@ -112,18 +167,30 @@ class Integration(unittest.TestCase):
                                         capture_output=True, check=True, timeout=10)
                 return json.loads(result.stdout)
 
-            start = call('init', '--goal', 'offline', '--phase', 'check')
+            start = call('init', '--goal', 'offline', '--phase', 'check', '--phase', 'verify')
             identity = ['--binding', start['binding'], '--run', start['run_id']]
-            def inspect():
+            def inspect(*args):
                 data = call('check', *identity)
                 result = subprocess.run([sys.executable, '-I', '-B', str(ROOT / 'scripts/startup.py'), *identity,
-                                         '--relay-version', package, '--diy-version', plugin['version']],
+                                         '--relay-version', package, '--diy-version', plugin['version'], *args],
                                         input=json.dumps(data).encode(), capture_output=True, check=True, timeout=10)
-                return json.loads(result.stdout)['route']
+                return json.loads(result.stdout)['goal_receipt' if args else 'route']
 
             self.assertEqual(inspect(), 'auto_check')
+            # Real PlanRelay transitions, with simulated host observations only.
+            if version(start['engine']) >= (2, 2, 0):
+                args = ('--goal-request', 'relay', '--goal-state')
+                self.assertEqual(inspect(*args, 'stage_active')['reason'], 'first_active')
+                current = call('accept', *identity, '--revision', str(start['revision']),
+                               '--handoff', 'offline-first', '--evidence', 'checked')
+                for outcome in ('creating', 'active'):
+                    self.assertEqual(inspect(*args, 'stage_active')['relay'], 'unverified')
+                    current = call('handoff', *identity, '--revision', str(current['revision']),
+                                   '--outcome', outcome, '--evidence', 'offline simulation')
+                self.assertEqual(inspect(*args, 'unknown')['relay'], 'unverified')
+                self.assertEqual(inspect(*args, 'stage_active')['reason'], 'handoff_active')
             flags = ['--coordinated'] if version(start['engine']) >= (2, 4, 0) else []
-            lock = call('desktop', *identity, *flags, '--revision', str(start['revision']), '--mode', 'locked',
+            lock = call('desktop', *identity, *flags, '--revision', str(call('check', *identity)['revision']), '--mode', 'locked',
                         '--reason', 'conflict', '--next-step', 'wait')
             self.assertEqual(inspect(), 'background')
             call('reserve', *identity, '--revision', str(lock['revision']), '--manual', '--attempt', 'a',
@@ -131,11 +198,19 @@ class Integration(unittest.TestCase):
             self.assertEqual(inspect(), 'reconcile')
             if flags:
                 before = call('check', *identity)
-                end = call('stop', *identity, '--revision', str(before['revision']))
+                saved = call('note', *identity, '--revision', str(before['revision']),
+                             '--note', 'schedule=deferred; work=verify original receipt')
+                current = call('check', *identity)
+                self.assertEqual(current['revision'], saved['revision'])
+                self.assertEqual(current['pending'], before['pending'])
+                self.assertEqual(inspect(), 'reconcile')
+                end = call('stop', *identity, '--revision', str(current['revision']))
                 call('closeout', *identity, '--revision', str(end['revision']), '--after', '0',
-                     '--goal-status', 'none', '--schedule-status', 'none', '--evidence', 'offline stop')
+                     '--goal-status', 'none', '--schedule-status', 'cleanup_pending', '--evidence', 'offline stop')
                 final = call('check', *identity)
                 self.assertEqual(final['closeout']['count'], 1)
+                self.assertEqual(final['closeout']['last']['schedule_status'], 'cleanup_pending')
+                self.assertEqual(final['revision'], end['revision'])
                 self.assertEqual(final['pending'], before['pending'])
                 self.assertEqual(final['desktop'], before['desktop'])
                 self.assertEqual(assess(final, start['binding'], start['run_id'], package)['route'], 'stop')

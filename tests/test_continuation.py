@@ -1,4 +1,7 @@
 """Exercise the documented continuation rules without starting goals or timers."""
+import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -107,7 +110,7 @@ class Continuation(unittest.TestCase):
 
     def test_only_schedule_for_wait(self):
         self.assertEqual(decide('复查', '执行', '无', '明确'), '不新增定时复查')
-        self.assertEqual(decide('复查', '等待', '无', '明确'), '安排本对话复查并核验')
+        self.assertEqual(decide('复查', '等待', '无', '明确'), '先做调度预检，不直接调用')
         self.assertEqual(decide('复查', '等待', '匹配活动', '明确'), '复用复查')
 
     def test_cannot_recreate_or_override(self):
@@ -126,6 +129,68 @@ class Continuation(unittest.TestCase):
             for kind in ('目标', '复查'):
                 for state in ('无', '匹配活动', '冲突'):
                     self.assertEqual(decide(kind, phase, state, '明确'), action)
+
+
+class Departure(unittest.TestCase):
+    def gate(self, *args):
+        p = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8',
+                            str(ROOT / 'scripts/schedule_gate.py'), *args],
+                           capture_output=True, timeout=10, check=True)
+        return json.loads(p.stdout)['decision']
+
+    def test_g1_deadline_and_monitor_are_not_schedule_requests(self):
+        for intent in ('deadline', 'monitor', 'none'):
+            self.assertEqual(self.gate('create', '--request', intent, '--phase', 'waiting',
+                                       '--scope', 'absent', '--present-for', 'create', '--prior', 'fresh'), 'skip')
+
+    def test_g2_unattended_never_prompts(self):
+        for action, scope in [('create', 'absent'), ('update', 'owned'), ('delete', 'owned')]:
+            args = [action, '--request', 'explicit', '--scope', scope, '--prior', 'fresh',
+                    '--phase', 'finished' if action == 'delete' else 'waiting']
+            self.assertEqual(self.gate(*args), 'cleanup_pending' if action == 'delete' else 'defer')
+            self.assertEqual(self.gate(*args, '--present-for', action), 'request_once')
+
+    def test_g3_missing_receipt_or_identity_never_means_created(self):
+        for state in ('pending', 'unknown', 'denied'):
+            self.assertEqual(self.gate('create', '--request', 'explicit', '--phase', 'waiting',
+                                       '--scope', 'absent', '--present-for', 'create', '--prior', state), 'reconcile')
+        for scope in ('unknown', 'other', 'owned'):
+            self.assertNotEqual(self.gate('create', '--request', 'explicit', '--phase', 'waiting',
+                                          '--scope', scope, '--prior', 'fresh', '--present-for', 'create'), 'request_once')
+
+    def test_g4_work_ready_precedes_management(self):
+        for action in ('create', 'update', 'delete'):
+            self.assertEqual(self.gate(action, '--request', 'explicit', '--phase', 'ready',
+                                       '--scope', 'absent' if action == 'create' else 'owned',
+                                       '--present-for', action), 'work_first')
+
+    def test_g5_read_only_and_handoff_do_not_call_scheduler(self):
+        for action in ('read', 'handoff', 'view'):
+            self.assertEqual(self.gate(action, '--request', 'explicit', '--scope', 'owned',
+                                       '--phase', 'waiting', '--present-for', 'create'), 'skip')
+        self.assertEqual(decide('复查', '回调', '专用且新鲜', '明确'), '登记后核验一次')
+        self.assertEqual(manage('普通续跑', '本次专用', '可执行'), '不调用')
+
+    def test_g5_read_only_callback_is_report_only(self):
+        self.assertEqual(decide('复查', '回调', '专用且新鲜', '仅只读'), '只读核验一次，仅报告')
+        for state in ('过期', '重复', '处理中', '身份不符', '未知', '目标续跑'):
+            self.assertEqual(decide('复查', '回调', state, '仅只读'), '不消费定时复查')
+        self.assertEqual(decide('复查', '暂停', '专用且新鲜', '仅只读'), '停止推进并核对暂停')
+
+    def test_g6_creation_confirmation_does_not_cover_cleanup(self):
+        args = ['delete', '--request', 'explicit', '--phase', 'finished', '--prior', 'fresh', '--present-for', 'create']
+        self.assertEqual(self.gate(*args, '--scope', 'owned'), 'cleanup_pending')
+        self.assertEqual(self.gate(*args, '--scope', 'other'), 'skip')
+        self.assertEqual(self.gate('update', '--request', 'explicit', '--scope', 'owned',
+                                   '--phase', 'waiting', '--prior', 'fresh', '--present-for', 'create'), 'defer')
+
+    def test_g7_late_return_reconciles_without_replay(self):
+        args = ['create', '--request', 'explicit', '--scope', 'absent', '--present-for', 'create']
+        self.assertEqual(self.gate(*args, '--phase', 'waiting'), 'reconcile')
+        self.assertEqual(self.gate(*args, '--prior', 'fresh', '--phase', 'finished'), 'skip')
+        self.assertEqual(self.gate(*args, '--phase', 'waiting', '--prior', 'interrupted'), 'reconcile')
+        self.assertEqual(self.gate(*args, '--phase', 'ready', '--prior', 'interrupted'), 'work_first')
+        self.assertEqual(self.gate('create'), 'skip')
 
 
 if __name__ == '__main__':
